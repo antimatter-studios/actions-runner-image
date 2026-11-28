@@ -4,7 +4,7 @@
 antimatter-vps cluster run. It is `ghcr.io/actions/actions-runner` plus the OS tools GitHub's
 `ubuntu-24.04` image preinstalls and our workflows expect (build-essential, clang, cmake, the
 autotools, Python with PyYAML and pipx, Ruby with bundler, PowerShell, GitHub CLI, jq, yq, ntfs-3g,
-udev, kmod, lsof, network and compression tools, man pages). Everything is installed at build
+udev, kmod, lsof, QEMU for x86_64 KVM guests, network and compression tools, man pages). Everything is installed at build
 time: a runner pod runs `run.sh` and nothing else, so it never waits on an apt mirror. Add a tool a
 job needs here, not to a workflow's `sudo apt-get` or to the pod's startup, and add it to the
 build's final check so the build fails if it is missing.

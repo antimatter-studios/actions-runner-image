@@ -31,6 +31,16 @@ ENV DEBIAN_FRONTEND=noninteractive
 # dnsutils, sqlite3, tree, bc, time, psmisc (fuser, pstree), gettext-base (envsubst), the autotools
 # and bison/flex/m4 for C dependencies built from source, lz4, pigz and p7zip-full, parallel,
 # fakeroot and pipx.
+# qemu-system-x86 and qemu-utils: fs-linux-test-harness's ci-setup-linux.sh installs exactly these
+# before every KVM job, through apt-get with a 240 s limit per attempt. On the Ryzen, with every
+# runner on one I/O-starved btrfs volume, that install took 207 s when it passed and was cut off
+# when it did not, leaving dpkg locked or half-configured for the retries (rust-fs-erofs run
+# 46193723244, 2026-11-28). With both here, that apt-get install finds nothing to do and never
+# calls dpkg. Without recommends, as everything here: they are the GTK, OpenGL and SPICE display
+# modules, ovmf, cpu-checker and the network block drivers, which the harness's headless SeaBIOS
+# guest (-display none -vga none) does not use, and apt-get install of an installed package does
+# not add them later. The base image's /etc/dpkg/dpkg.cfg.d/docker-apt-speedup already sets
+# force-unsafe-io, so dpkg skips its per-file fsync in jobs as it is.
 # yq is mikefarah's Go binary, as in GitHub's image (Ubuntu's yq package is a different tool with a
 # different syntax); fs-windows-test-harness's ci-ok job calls it. It is pinned by SHA-256.
 # packages.microsoft.com is only for installing powershell here, so its package is purged after,
@@ -55,6 +65,7 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes /usr/bin/man \
       sqlite3 tree bc time psmisc gettext-base \
       autoconf automake libtool bison flex m4 \
       lz4 pigz p7zip-full parallel fakeroot \
+      qemu-system-x86 qemu-utils \
  && wget -q -O /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb \
  && dpkg -i /tmp/packages-microsoft-prod.deb \
  && rm /tmp/packages-microsoft-prod.deb \
@@ -85,6 +96,7 @@ RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
              udevadm modprobe lsmod sfdisk fdisk setfacl getfacl \
              ruby gem bundle lsof python pipx nc ip ping dig sqlite3 tree bc /usr/bin/time fuser pstree envsubst \
              autoconf automake libtoolize bison flex m4 lz4 pigz 7z parallel fakeroot yq \
+             qemu-system-x86_64 qemu-img \
              jq git git-lfs curl wget gpg unzip zip rsync file less gzip xz zstd cpio man; do \
       command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }; \
     done; \
@@ -99,6 +111,8 @@ RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
     ruby -rmkmf -e 'exit(File.exist?(File.join(RbConfig::CONFIG["rubyhdrdir"], "ruby.h")) ? 0 : 1)'; \
     bundle --version; \
     python --version; \
+    qemu-system-x86_64 --version; \
+    qemu-img --version; \
     yq --version | grep -q 'v4\.54\.3'; \
     echo 'a: 1' | yq -r '.a' | grep -qx 1; \
     if grep -rsE 'packages\.microsoft\.com|cli\.github\.com' /etc/apt/sources.list /etc/apt/sources.list.d; then \
