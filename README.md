@@ -18,8 +18,10 @@ through a `setup-*` action.
 only while the image is built. Jobs do not have them, so their outages cannot fail their
 `apt-get update`. The `gh` repository's keyring is pinned by SHA-256.
 
-Version-pinned language toolchains (Go, Node, Rust, Helm) do not belong here: workflows use
-`setup-*` actions. Ruby and Python are the distribution's, as on GitHub's image, for scripts.
+Version-pinned language toolchains (Go, Node, Helm) do not belong here: workflows use `setup-*`
+actions. Rust is the exception: every Rust repository pins the same version, and each job writing its
+own copy (600 MB to 2 GB) wore out the Ryzen's SSDs. The image has that version with rustfmt and
+clippy, so the workflows' own install steps find it and write nothing. Ruby and Python are the distribution's, as on GitHub's image, for scripts.
 
 The base image is pinned by tag and digest, and Dependabot bumps it. A pull request builds the
 image and runs its checks; every push to `main` publishes `<runner version>-<short sha>` and prints
