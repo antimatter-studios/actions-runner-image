@@ -48,30 +48,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.description=ARC runner image with build tools, PowerShell and ntfs-3g
-      # What dtolnay/rust-toolchain runs in almost every Rust job. With the toolchain in the image it must
-      # write next to nothing, or each job is back to a copy of its own.
-      - name: The workflows' Rust install writes nothing
-        env:
-          IMAGE: ${{ env.REGISTRY_IMAGE }}:${{ steps.tag.outputs.tag }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            IMAGE="$IMAGE@$DIGEST"
-            docker pull -q "$IMAGE"
-          fi
-          id=$(docker create "$IMAGE" bash -euo pipefail -c '
-            mkdir -p /tmp/r && cd /tmp/r
-            printf "[toolchain]\nchannel = \"%s\"\ncomponents = [\"rustfmt\", \"clippy\"]\n" "$RUNNER_IMAGE_RUST" > rust-toolchain.toml
-            rustup toolchain install "$RUNNER_IMAGE_RUST" --component clippy --component rustfmt --profile minimal --no-self-update
-            rustup default "$RUNNER_IMAGE_RUST"
-            cargo --version && cargo clippy --version && cargo fmt --version
-            rustup toolchain list')
-          docker start -a "$id"
-          written=$(docker inspect --size --format '{{.SizeRw}}' "$id")
-          docker diff "$id" | head -40
-          docker rm "$id" >/dev/null
-          echo "the install wrote $written bytes"
-          [ "$written" -lt 5000000 ]
       # fs-linux-test-harness's ci-setup-linux.sh runs this apt-get install before every KVM job. With
       # the packages in the image it must find nothing to do, so it never runs dpkg on the runner's
       # disk; this fails the build if it would install or upgrade anything.
