@@ -21,12 +21,14 @@ pack_tar "$work/repeat.tar.zst"
 cmp "$out/$file" "$work/repeat.tar.zst"
 read -r digest _ < <(sha256sum "$out/$file")
 printf 'rust@1.95.0\t%s\t%s\n' "$file" "$digest" > "$out/layers.tsv"
+cat "$out/layers.tsv"
+stat -c '%s bytes %n' "$out/$file"
 
 pack_images() {
     local dir=$1 dest=$2
     mksquashfs "$dir" "$dest.squashfs" -noappend -no-xattrs -all-root \
         -mkfs-time 0 -all-time 0 -comp zstd -processors 2 -no-progress
-    mkfs.erofs -T0 --all-root -U 00000000-0000-0000-0000-000000000001 -zlz4hc "$dest.erofs"
+    mkfs.erofs -T0 --all-root -U 00000000-0000-0000-0000-000000000001 -zlz4hc "$dest.erofs" "$dir"
 }
 pack_images "$tree" "$work/rust"
 {
@@ -42,9 +44,15 @@ chmod 777 "$work/fixture"
 printf 'tool layer probe\n' > "$work/fixture/value"
 pack_images "$work/fixture" "$out/probe/test"
 mkdir "$out/probe/bin" "$out/probe/lib"
-for reader in squashfuse erofsfuse fusermount3; do
-    binary=$(command -v "$reader")
-    cp -L "$binary" "$out/probe/bin/$reader"
+# erofsfuse uses libfuse2. Extract its helper without replacing Ubuntu's fuse3.
+(
+    cd "$work"
+    apt-get download fuse
+    dpkg-deb -x fuse_*.deb fuse2
+)
+fuse2=$(find "$work/fuse2" -type f -name fusermount -print -quit)
+for binary in "$(command -v squashfuse)" "$(command -v erofsfuse)" "$(command -v fusermount3)" "$fuse2"; do
+    install -m 755 "$binary" "$out/probe/bin/${binary##*/}"
     # The two Ubuntu runners supply glibc. Ship the readers' other dependencies.
     while read -r lib; do
         cp -L "$lib" "$out/probe/lib/"

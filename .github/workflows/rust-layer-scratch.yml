@@ -48,10 +48,7 @@ jobs:
         name: Test packed mount permissions
         env:
           LAYER_STATE: ${{ steps.rust.outputs.state }}
-        run: |
-          probe="$LAYER_STATE/download/probe"
-          ln -s fusermount3 "$probe/bin/fusermount"
-          bash .github/tests/layer-probe.sh "$probe"
+        run: bash .github/tests/layer-probe.sh "$LAYER_STATE/download/probe"
       - &smoke
         name: Build with the mounted Rust layer
         env:
