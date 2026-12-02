@@ -1,0 +1,85 @@
+name: Scratch Rust layer
+
+on:
+  push:
+    branches: [scratch/rust-layer-prototype]
+
+permissions:
+  contents: read
+
+jobs:
+  github:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      manifest: ${{ steps.build.outputs.manifest }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install comparison tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends squashfs-tools erofs-utils squashfuse erofsfuse fuse3
+      - name: Build Rust layer
+        id: build
+        run: |
+          bash scripts/build-rust-layer.sh "$RUNNER_TEMP/rust-artifact"
+          printf 'manifest=%s\n' "$(cat "$RUNNER_TEMP/rust-artifact/layers.tsv")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-layer
+          path: ${{ runner.temp }}/rust-artifact
+          compression-level: 0
+          retention-days: 1
+      - &manifest
+        name: Materialize trusted layer manifest
+        env:
+          BUILT_MANIFEST: ${{ steps.build.outputs.manifest || needs.github.outputs.manifest }}
+        run: printf '%s\n' "$BUILT_MANIFEST" > "$RUNNER_TEMP/layers.tsv"
+      - &tool
+        id: rust
+        uses: ./tool
+        with:
+          tool: rust@1.95.0
+          manifest: ${{ runner.temp }}/layers.tsv
+          artifact: rust-layer
+      - &probe
+        name: Test packed mount permissions
+        env:
+          LAYER_STATE: ${{ steps.rust.outputs.state }}
+        run: |
+          probe="$LAYER_STATE/download/probe"
+          ln -s fusermount3 "$probe/bin/fusermount"
+          bash .github/tests/layer-probe.sh "$probe"
+      - &smoke
+        name: Build with the mounted Rust layer
+        env:
+          LAYER_ROOT: ${{ steps.rust.outputs.root }}
+          LAYER_STATE: ${{ steps.rust.outputs.state }}
+          UNPACK_BYTES: ${{ steps.rust.outputs.unpack-write-bytes }}
+          DOWNLOAD_BYTES: ${{ steps.rust.outputs.download-bytes }}
+        run: bash .github/tests/rust-smoke.sh layer
+      - &cleanup
+        name: Unmount Rust layer
+        if: always() && steps.rust.outputs.state != ''
+        env:
+          LAYER_STATE: ${{ steps.rust.outputs.state }}
+        run: bash tool/mount.sh cleanup "$LAYER_STATE"
+      - &baseline
+        name: Build with a fresh Rust installation
+        run: bash .github/tests/rust-smoke.sh baseline
+
+  ryzen:
+    needs: github
+    runs-on: homelab-linux-x64
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *manifest
+      - *tool
+      - *probe
+      - *smoke
+      - *cleanup
+      - *baseline
