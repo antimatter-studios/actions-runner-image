@@ -1,0 +1,83 @@
+name: Try Rust and Node tool layers
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/build-layers.sh "$RUNNER_TEMP/tool-layers"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: example-tool-layers
+          path: ${{ runner.temp }}/tool-layers
+          compression-level: 0
+          retention-days: 1
+
+  example:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fork PRs get only GitHub's runner.
+        runner: ${{ fromJSON(github.event.pull_request.head.repo.full_name == github.repository && '["ubuntu-24.04", "homelab-linux-x64"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Download the two archives and their layers.tsv from the build job in this run.
+      - uses: actions/download-artifact@v8
+        with:
+          name: example-tool-layers
+          path: ${{ runner.temp }}/tool-layers
+      - id: tools
+        uses: ./tool
+        with:
+          # GitHub passes these lines to the local action as its tools input.
+          tools: |
+            rust-1.95.0
+            node-22
+      - name: Run cargo and node from the two mounts
+        run: |
+          which cargo
+          which node
+          test "$(command -v cargo)" = /opt/tools/rust-1.95.0/bin/cargo
+          test "$(command -v node)" = /opt/tools/node-22/bin/node
+          cargo --version
+          rustc --version
+          node --version
+          findmnt --mountpoint /opt/tools/rust-1.95.0
+          findmnt --mountpoint /opt/tools/node-22
+          cd "$RUNNER_TEMP"
+          cargo new --vcs none layer-demo
+          cargo run --offline --manifest-path layer-demo/Cargo.toml
+          printf 'console.log("Hello from the Node layer");\n' > layer-demo.js
+          node layer-demo.js
+      - name: Change each mount and verify the original layers
+        env:
+          LAYER_STATE: ${{ steps.tools.outputs.state }}
+        run: bash .github/tests/tool-layer-writes.sh
+      - name: Check that an unknown name fails
+        env:
+          TOOLS: unknown-tool
+        run: |
+          if message=$(bash tool/mount.sh mount 2>&1); then
+            echo "Unknown tool unexpectedly mounted" >&2
+            exit 1
+          fi
+          printf '%s\n' "$message"
+          grep -Fx "Tool layers: unknown tool 'unknown-tool' in layers.tsv" <<< "$message"
+      - name: Unmount the layers
+        if: always() && steps.tools.outputs.state != ''
+        env:
+          LAYER_STATE: ${{ steps.tools.outputs.state }}
+        run: bash tool/mount.sh cleanup "$LAYER_STATE"

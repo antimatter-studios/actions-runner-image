@@ -26,28 +26,18 @@ image and runs its checks; every push to `main` publishes `<runner version>-<sho
 the reference with its digest in the run summary. antimatter-vps pins that reference, digest
 included, in `src/githubActionsRunners.ts`.
 
-## Rust tool layer prototype
+## Rust and Node layer example
 
-The scratch workflow builds one Linux x64 Rust 1.95.0 layer. It uses the minimal
-toolchain, Clippy, rustfmt, LLVM coverage tools, Rust sources and the i686 Linux,
-WebAssembly and Apple ARM64 standard libraries. It runs the toolchain binaries
-directly from the overlay. Cargo keeps writing its own cache and build outputs
-to the job's normal paths.
+The pull request workflow builds Linux x64 archives for Rust 1.95.0 and
+Node 22. It records their hashes in `layers.tsv` and passes all three files
+to the example jobs in a one-day workflow artifact.
 
-Build the artifact on Ubuntu 24.04 with `bash scripts/build-rust-layer.sh OUTPUT`.
-The scratch workflow installs the required packaging and comparison tools. The
-script normalizes the tar metadata, checks a second pack for byte equality,
-writes the SHA-256 manifest and records the sizes of tar.zst, SquashFS and EROFS.
-The packed filesystem probes use small fixtures with the same compression.
-The tar archive carries the full compiler used for the smoke builds.
+The workflow supplies tool names to `./tool`, one per line. The action passes
+them as `TOOLS` to `tool/mount.sh`, which looks up each row in the downloaded
+list, checks the archive's SHA-256, and mounts its unpacked files with OverlayFS
+under `/opt/tools/<name>`. Each mount gets its own temporary writable folder.
+GitHub uses `GITHUB_PATH` to put the mounted `bin` directories on PATH for the
+next step. The example unmounts both tools at the end of the job.
 
-Pass the composite action a trusted `layers.tsv` and an artifact name from the
-same workflow. In the scratch workflow the manifest comes from the build job's
-outputs. The action first checks `/opt/tool-layers/<sha256>/<filename>` for a file
-on a read-only mount. When that file is absent it downloads the workflow
-artifact. It verifies the archive before unpacking it, overlays the unpacked
-tree and adds the mounted `bin` to PATH. Call
-`bash tool/mount.sh cleanup "$LAYER_STATE"` in an `always()` step, with
-`LAYER_STATE` set to the action's `state` output. The scratch workflow shows the
-job steps and captures process block output separately from download payload
-bytes. These figures are distinct from physical SSD write counters.
+The artifact and its list are for this example. Each job downloads and extracts
+its own copy.

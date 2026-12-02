@@ -1,51 +1,19 @@
-name: Mount a tool layer
-description: Verify a Linux tool layer and mount a writable job view under /opt
+name: Mount tool layers
+description: Verify and mount the selected Linux x64 tool layers
 inputs:
-  tool:
-    description: Tool and version, for example rust@1.95.0
-    required: true
-  manifest:
-    description: Trusted TSV file with tool, archive filename and SHA-256 columns
-    required: true
-  artifact:
-    description: Same-run artifact containing the archive, if the local copy is absent
+  tools:
+    description: One name per line from layers.tsv
     required: true
 outputs:
   state:
-    description: Job directory to pass to mount.sh cleanup
-    value: ${{ steps.select.outputs.state }}
-  root:
-    description: Mounted tool root
-    value: ${{ steps.mount.outputs.root }}
-  unpack-write-bytes:
-    description: Linux process block output bytes for extraction
-    value: ${{ steps.mount.outputs.unpack-write-bytes }}
-  download-bytes:
-    description: Payload bytes staged by artifact download
-    value: ${{ steps.mount.outputs.download-bytes }}
+    description: Temporary directory to pass to mount.sh cleanup
+    value: ${{ steps.mount.outputs.state }}
 runs:
   using: composite
   steps:
-    - id: select
-      shell: bash
-      env:
-        TOOL: ${{ inputs.tool }}
-        MANIFEST: ${{ inputs.manifest }}
-      run: bash "$GITHUB_ACTION_PATH/mount.sh" select
-    - if: steps.select.outputs.local == ''
-      uses: actions/download-artifact@v8
-      with:
-        name: ${{ inputs.artifact }}
-        path: ${{ steps.select.outputs.state }}/download
     - id: mount
       shell: bash
       env:
-        STATE: ${{ steps.select.outputs.state }}
-        LOCAL_LAYER: ${{ steps.select.outputs.local }}
-        TOOL: ${{ inputs.tool }}
+        # GitHub supplies the workflow's with.tools input. Pass it to the script as TOOLS.
+        TOOLS: ${{ inputs.tools }}
       run: bash "$GITHUB_ACTION_PATH/mount.sh" mount
-    - if: failure() && steps.select.outputs.state != ''
-      shell: bash
-      env:
-        STATE: ${{ steps.select.outputs.state }}
-      run: bash "$GITHUB_ACTION_PATH/mount.sh" cleanup "$STATE"

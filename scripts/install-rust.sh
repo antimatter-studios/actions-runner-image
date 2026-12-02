@@ -15,6 +15,4 @@ printf '%s  %s\n' b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c
 chmod +x "$init"
 "$init" -y --no-modify-path --default-host "$host" --default-toolchain none
 "$CARGO_HOME/bin/rustup" set auto-self-update disable
-"$CARGO_HOME/bin/rustup" toolchain install "$version" --profile minimal \
-    --component clippy,rustfmt,llvm-tools-preview,rust-src \
-    --target i686-unknown-linux-gnu,wasm32-unknown-unknown,aarch64-apple-darwin
+"$CARGO_HOME/bin/rustup" toolchain install "$version" --profile minimal
