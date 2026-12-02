@@ -4,7 +4,8 @@
 # fails this build instead of a runner: on 2026-11-19 an apt-get update at pod start hung for 8h45m
 # and that runner never registered.
 #
-# No version-pinned toolchains (Go, Node, Rust, Helm): workflows get those from setup-* actions.
+# No version-pinned toolchains (Go, Node, Helm): workflows get those from setup-* actions. Rust is the
+# one exception, below.
 #
 # The tag is for people; the digest is what is pulled. Dependabot bumps both.
 FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
@@ -87,8 +88,26 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes /usr/bin/man \
  && mkdir -p /home/runner/.local/bin \
  && chown -R runner:runner /home/runner/.local
 
-ENV PATH=/home/runner/.local/bin:$PATH
+ENV PATH=/home/runner/.local/bin:/home/runner/.cargo/bin:$PATH
 USER runner
+
+# Rust 1.95.0, the version every Rust repository of ours pins in rust-toolchain.toml. Each job installed
+# it again: 600 MB to 2 GB written to the runner's own layer, for about 980 Rust jobs a day on the Ryzen
+# (2026-12-02), whose two SSDs wear out from it. In the image it is one copy that every job on a machine
+# reads. The install commands workflows run (dtolnay/rust-toolchain, rustup) find it and write nothing;
+# the build's last step checks that. A job that asks for another version still installs that one.
+# When the repositories move to a new version, change RUNNER_IMAGE_RUST here; until then nothing breaks, jobs only
+# install it again. rustup is pinned by SHA-256 and does not update itself: a self-update would be a copy
+# per job again.
+ENV RUSTUP_INIT_VERSION=1.29.3 RUNNER_IMAGE_RUST=1.95.0
+RUN set -e; cd /tmp \
+ && curl -fsSL -o rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  rustup-init" | sha256sum -c - \
+ && chmod 0755 rustup-init \
+ && ./rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUNNER_IMAGE_RUST" --component rustfmt --component clippy \
+ && rm rustup-init \
+ && rustup set auto-self-update disable \
+ && rm -rf /home/runner/.rustup/downloads /home/runner/.rustup/tmp
 
 # Fail the build, not a CI job, if a tool is missing.
 RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
@@ -113,6 +132,8 @@ RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
     python --version; \
     qemu-system-x86_64 --version; \
     qemu-img --version; \
+    rustc --version | grep -q "^rustc $RUNNER_IMAGE_RUST "; cargo --version; cargo fmt --version; cargo clippy --version; \
+    printf 'fn main(){}\n' > /tmp/h.rs && rustc -o /tmp/h /tmp/h.rs && /tmp/h && rm /tmp/h /tmp/h.rs; \
     yq --version | grep -q 'v4\.54\.3'; \
     echo 'a: 1' | yq -r '.a' | grep -qx 1; \
     if grep -rsE 'packages\.microsoft\.com|cli\.github\.com' /etc/apt/sources.list /etc/apt/sources.list.d; then \
