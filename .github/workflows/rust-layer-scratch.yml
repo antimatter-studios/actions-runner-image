@@ -33,10 +33,9 @@ jobs:
           path: ${{ runner.temp }}/rust-artifact
           compression-level: 0
           retention-days: 1
-      - &manifest
-        name: Materialize trusted layer manifest
+      - name: Materialize trusted layer manifest
         env:
-          BUILT_MANIFEST: ${{ steps.build.outputs.manifest || needs.github.outputs.manifest }}
+          BUILT_MANIFEST: ${{ steps.build.outputs.manifest }}
         run: printf '%s\n' "$BUILT_MANIFEST" > "$RUNNER_TEMP/layers.tsv"
       - &tool
         id: rust
@@ -77,7 +76,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
-      - *manifest
+      - name: Materialize trusted layer manifest
+        env:
+          BUILT_MANIFEST: ${{ needs.github.outputs.manifest }}
+        run: printf '%s\n' "$BUILT_MANIFEST" > "$RUNNER_TEMP/layers.tsv"
       - *tool
       - *probe
       - *smoke

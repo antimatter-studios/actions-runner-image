@@ -33,11 +33,13 @@ case "$1" in
         else
             layer=
         fi
+        printf 'Selected %s: %s (%s)\n' "$TOOL" "$file" "$digest"
         state=$(mktemp -d "${RUNNER_TEMP:?}/tool-layer.XXXXXXXX")
         printf '%s\t%s\n' "$file" "$digest" > "$state/selection"
         printf 'state=%s\nlocal=%s\n' "$state" "$layer" >> "$GITHUB_OUTPUT"
         ;;
     mount)
+        : "${STATE:?missing layer state}"
         IFS=$'\t' read -r file digest < "$STATE/selection"
         archive=${LOCAL_LAYER:-"$STATE/download/$file"}
         [[ -f $archive ]] || fail "archive missing: $archive"

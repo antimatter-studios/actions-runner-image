@@ -25,3 +25,29 @@ The base image is pinned by tag and digest, and Dependabot bumps it. A pull requ
 image and runs its checks; every push to `main` publishes `<runner version>-<short sha>` and prints
 the reference with its digest in the run summary. antimatter-vps pins that reference, digest
 included, in `src/githubActionsRunners.ts`.
+
+## Rust tool layer prototype
+
+The scratch workflow builds one Linux x64 Rust 1.95.0 layer. It uses the minimal
+toolchain, Clippy, rustfmt, LLVM coverage tools, Rust sources and the i686 Linux,
+WebAssembly and Apple ARM64 standard libraries. It runs the toolchain binaries
+directly from the overlay. Cargo keeps writing its own cache and build outputs
+to the job's normal paths.
+
+Build the artifact on Ubuntu 24.04 with `bash scripts/build-rust-layer.sh OUTPUT`.
+The scratch workflow installs the required packaging and comparison tools. The
+script normalizes the tar metadata, checks a second pack for byte equality,
+writes the SHA-256 manifest and records the sizes of tar.zst, SquashFS and EROFS.
+The packed filesystem probes use small fixtures with the same compression.
+The tar archive carries the full compiler used for the smoke builds.
+
+Pass the composite action a trusted `layers.tsv` and an artifact name from the
+same workflow. In the scratch workflow the manifest comes from the build job's
+outputs. The action first checks `/opt/tool-layers/<sha256>/<filename>` for a file
+on a read-only mount. When that file is absent it downloads the workflow
+artifact. It verifies the archive before unpacking it, overlays the unpacked
+tree and adds the mounted `bin` to PATH. Call
+`bash tool/mount.sh cleanup "$LAYER_STATE"` in an `always()` step, with
+`LAYER_STATE` set to the action's `state` output. The scratch workflow shows the
+job steps and captures process block output separately from download payload
+bytes. These figures are distinct from physical SSD write counters.
