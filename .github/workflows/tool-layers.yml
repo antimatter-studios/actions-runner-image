@@ -39,13 +39,9 @@ jobs:
         with:
           name: example-tool-layers
           path: ${{ runner.temp }}/tool-layers
-      - id: tools
-        uses: ./tool
+      - uses: ./tool
         with:
-          # GitHub passes these lines to the local action as its tools input.
-          tools: |
-            rust-1.95.0
-            node-22
+          tools: rust-1.95.0 node-22
       - name: Run cargo and node from the two mounts
         run: |
           which cargo
@@ -63,21 +59,14 @@ jobs:
           printf 'console.log("Hello from the Node layer");\n' > layer-demo.js
           node layer-demo.js
       - name: Change each mount and verify the original layers
-        env:
-          LAYER_STATE: ${{ steps.tools.outputs.state }}
         run: bash .github/tests/tool-layer-writes.sh
       - name: Check that an unknown name fails
         env:
-          TOOLS: unknown-tool
+          INPUT_TOOLS: unknown-tool
         run: |
-          if message=$(bash tool/mount.sh mount 2>&1); then
+          if message=$(node tool/mount.js 2>&1); then
             echo "Unknown tool unexpectedly mounted" >&2
             exit 1
           fi
           printf '%s\n' "$message"
           grep -Fx "Tool layers: unknown tool 'unknown-tool' in layers.tsv" <<< "$message"
-      - name: Unmount the layers
-        if: always() && steps.tools.outputs.state != ''
-        env:
-          LAYER_STATE: ${{ steps.tools.outputs.state }}
-        run: bash tool/mount.sh cleanup "$LAYER_STATE"

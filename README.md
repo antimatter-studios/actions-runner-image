@@ -32,12 +32,18 @@ The pull request workflow builds Linux x64 archives for Rust 1.95.0 and
 Node 22. It records their hashes in `layers.tsv` and passes all three files
 to the example jobs in a one-day workflow artifact.
 
-The workflow supplies tool names to `./tool`, one per line. The action passes
-them as `TOOLS` to `tool/mount.sh`, which looks up each row in the downloaded
-list, checks the archive's SHA-256, and mounts its unpacked files with OverlayFS
-under `/opt/tools/<name>`. Each mount gets its own temporary writable folder.
-GitHub uses `GITHUB_PATH` to put the mounted `bin` directories on PATH for the
-next step. The example unmounts both tools at the end of the job.
+```yaml
+- uses: ./tool
+  with:
+    tools: rust-1.95.0 node-22
+```
+
+GitHub passes the whitespace-separated names to the JavaScript action. The action
+looks up each name in `layers.tsv`, checks the archive's SHA-256, and mounts the
+unpacked files with OverlayFS under `/opt/tools/<name>`. Each mount gets a
+temporary writable folder. GitHub adds the mounted `bin` directories to PATH for
+the next step. The action unmounts its layers after the job steps finish, even if
+only some of the requested tools mounted.
 
 The artifact and its list are for this example. Each job downloads and extracts
 its own copy.

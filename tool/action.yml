@@ -2,18 +2,10 @@ name: Mount tool layers
 description: Verify and mount the selected Linux x64 tool layers
 inputs:
   tools:
-    description: One name per line from layers.tsv
+    description: Whitespace-separated names from layers.tsv
     required: true
-outputs:
-  state:
-    description: Temporary directory to pass to mount.sh cleanup
-    value: ${{ steps.mount.outputs.state }}
 runs:
-  using: composite
-  steps:
-    - id: mount
-      shell: bash
-      env:
-        # GitHub supplies the workflow's with.tools input. Pass it to the script as TOOLS.
-        TOOLS: ${{ inputs.tools }}
-      run: bash "$GITHUB_ACTION_PATH/mount.sh" mount
+  using: node24
+  main: mount.js
+  post: unmount.js
+  post-if: always()
