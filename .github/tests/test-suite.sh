@@ -9,7 +9,7 @@ rustc --version | grep -E '^rustc 1\.95\.0 '
 node --version | grep -Fx 'v22.23.5'
 
 demo=$(mktemp -d "$RUNNER_TEMP/layer-demo.XXXXXX")
-cargo new --vcs none --name layer_demo "$demo"
+cargo init --vcs none --name layer_demo "$demo"
 cargo run --offline --manifest-path "$demo/Cargo.toml" | grep -Fx 'Hello, world!'
 printf 'console.log("Hello from the Node layer");\n' > "$demo/demo.js"
 node "$demo/demo.js" | grep -Fx 'Hello from the Node layer'
