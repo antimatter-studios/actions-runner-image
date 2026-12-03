@@ -21,13 +21,34 @@ if [[ ${RUNNER_ENVIRONMENT:-} == self-hosted ]]; then
 fi
 [[ ! -e $target && ! -L $target ]] || fail "mount folder already exists: $target"
 
-archive="$RUNNER_TEMP/tool-layers/$name/$name-linux-x64.tar.zst"
-[[ -f $archive ]] || fail "missing layer for '$name': $archive"
-[[ -f $archive.sha256 ]] || fail "missing SHA-256 for '$name': $archive.sha256"
-read -r digest _ < "$archive.sha256" || fail "cannot read SHA-256 for '$name'"
+checksum="$(dirname "$0")/layer.sha256"
+[[ -f $checksum ]] || fail "missing committed SHA-256 for '$name'"
+read -r digest < "$checksum" || fail "cannot read SHA-256 for '$name'"
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || fail "invalid SHA-256 for '$name'"
-printf '%s  %s\n' "$digest" "$archive" | sha256sum --check ||
-    fail "SHA-256 mismatch for '$name'"
+
+file="$name-linux-x64-$digest.tar.zst"
+if [[ -n ${TOOL_LAYER_LOCAL_DIR:-} ]]; then
+    archive="$TOOL_LAYER_LOCAL_DIR/$file"
+    [[ -r $archive && -f $archive ]] || fail "missing or unreadable local layer for '$name': $archive"
+else
+    url="https://github.com/antimatter-studios/actions-runner-image/releases/download/$name/$file"
+    protocol=https
+    if [[ ${GITHUB_EVENT_NAME:-} == pull_request &&
+          ${GITHUB_REPOSITORY:-} == antimatter-studios/actions-runner-image &&
+          -n ${TOOL_LAYER_TEST_DIR:-} ]]; then
+        url="file://$TOOL_LAYER_TEST_DIR/$name/$name-linux-x64.tar.zst"
+        protocol='file'
+    fi
+
+    download=$(mktemp -d "$RUNNER_TEMP/tool-download.XXXXXX")
+    trap 'rm -rf -- "$download"' EXIT
+    archive="$download/$file"
+    curl --disable --fail --silent --show-error --location --globoff \
+        --proto "=$protocol" --proto-redir "=$protocol" --output "$archive" "$url" ||
+        fail "missing or unavailable layer for '$name': $url"
+fi
+actual_digest=$(sha256sum < "$archive") || fail "cannot read layer for '$name': $archive"
+[[ ${actual_digest%% *} == "$digest" ]] || fail "SHA-256 mismatch for '$name': $archive"
 
 scratch=$(mktemp -d "$RUNNER_TEMP/tool-mount.XXXXXX")
 mkdir "$scratch/lower" "$scratch/upper" "$scratch/work"

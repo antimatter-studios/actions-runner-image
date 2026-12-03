@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$1
-[[ $root == /* ]]
-mkdir -p "$root"
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
 export RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo"
 unset RUSTUP_TOOLCHAIN
 version=1.95.0
@@ -16,3 +15,4 @@ chmod +x "$init"
 "$init" -y --no-modify-path --default-host "$host" --default-toolchain none
 "$CARGO_HOME/bin/rustup" set auto-self-update disable
 "$CARGO_HOME/bin/rustup" toolchain install "$version" --profile minimal
+mv -T "$RUSTUP_HOME/toolchains/$version-$host" "$1"

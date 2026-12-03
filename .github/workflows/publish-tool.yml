@@ -1,0 +1,60 @@
+name: Publish a tool layer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: Tool folder name (for example, rust-1.95)
+        required: true
+        type: string
+      dry_run:
+        description: Print the plan only
+        default: true
+        type: boolean
+      move_tag:
+        description: Allow moving an existing tool tag
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: publish-tool
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'antimatter-studios/actions-runner-image' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Publish tool layers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOL: ${{ inputs.tool }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MOVE_TAG: ${{ inputs.move_tag }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            status=0
+            for action in tools/*/action.yml; do
+              [[ -f $action ]] || continue
+              folder=${action%/action.yml}
+              scripts/publish-tool "${folder##*/}" --skip-existing || status=1
+            done
+            exit "$status"
+          fi
+
+          args=("$TOOL")
+          if [[ $DRY_RUN == true ]]; then args+=(--dry-run); fi
+          if [[ $MOVE_TAG == true ]]; then args+=(--move-tag); fi
+          scripts/publish-tool "${args[@]}"

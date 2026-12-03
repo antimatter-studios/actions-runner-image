@@ -13,18 +13,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: bash scripts/build-layers.sh "$RUNNER_TEMP/tool-layers"
+      - name: Build layers and stage actions
+        run: |
+          out="$RUNNER_TEMP/tool-layers"
+          bash scripts/build-layers.sh "$out" rust-1.95 node-22
+          for name in rust-1.95 node-22; do
+            archive="$out/$name-linux-x64.tar.zst"
+            scripts/stage-tool "$name" "$archive" "$out/$name"
+            mv "$archive" "$out/$name/"
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: rust-1.95-linux-x64
-          path: ${{ runner.temp }}/tool-layers/rust-1.95-linux-x64.tar.zst*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-      - uses: actions/upload-artifact@v7
-        with:
-          name: node-22-linux-x64
-          path: ${{ runner.temp }}/tool-layers/node-22-linux-x64.tar.zst*
+          name: tool-layers
+          path: ${{ runner.temp }}/tool-layers
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -38,12 +39,22 @@ jobs:
         runner: ${{ fromJSON(github.event.pull_request.head.repo.full_name == github.repository && '["ubuntu-24.04", "homelab-linux-x64"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    env:
+      TOOL_LAYER_LOCAL_DIR: ''
+      TOOL_LAYER_TEST_DIR: ${{ github.workspace }}/.tool-layers
     steps:
       - name: check out
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: get the test layers
+        uses: actions/download-artifact@v8
+        with:
+          name: tool-layers
+          path: .tool-layers
       - name: rust 1.95
-        uses: antimatter-studios/actions-runner-image/tools/rust-1.95@ci/two-tool-layers
+        uses: ./.tool-layers/rust-1.95
       - name: node 22
-        uses: antimatter-studios/actions-runner-image/tools/node-22@ci/two-tool-layers
+        uses: ./.tool-layers/node-22
       - name: test suite
         run: bash .github/tests/test-suite.sh

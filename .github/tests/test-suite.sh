@@ -25,5 +25,4 @@ for name in rust-1.95 node-22; do
     grep -Fx 'changed in the job' "$target/layer-example.txt"
     grep -Fx 'changed in the job' "$upper/layer-example.txt"
     grep -Fx 'original layer file' "$lower/layer-example.txt"
-    (cd "$RUNNER_TEMP/tool-layers/$name" && sha256sum --check "$name-linux-x64.tar.zst.sha256")
 done

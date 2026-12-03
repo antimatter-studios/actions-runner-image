@@ -3,9 +3,5 @@ description: Add Rust 1.95 to PATH on Linux x64
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v8
-      with:
-        name: rust-1.95-linux-x64
-        path: ${{ runner.temp }}/tool-layers/rust-1.95
     - shell: bash
-      run: bash "$GITHUB_ACTION_PATH/../mount-layer.sh" rust-1.95
+      run: bash "$GITHUB_ACTION_PATH/mount-layer.sh" rust-1.95

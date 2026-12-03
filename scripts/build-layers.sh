@@ -2,19 +2,21 @@
 set -euo pipefail
 
 out=$1
-scripts=$(dirname "$0")
+shift
+(( $# > 0 )) || { echo 'Pass at least one tool name.' >&2; exit 1; }
+root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-bash "$scripts/install-rust.sh" "$work/rust"
-bash "$scripts/install-node.sh" "$work"
-
-pack() {
-    local file=$1-linux-x64.tar.zst tree=$2
-    printf 'original layer file\n' > "$tree/layer-example.txt"
-    tar --zstd -cf "$out/$file" -C "$tree" .
-    (cd "$out" && sha256sum -- "$file" > "$file.sha256")
-}
-pack rust-1.95 "$work/rust/rustup/toolchains/1.95.0-x86_64-unknown-linux-gnu"
-pack node-22 "$work/node"
+for name in "$@"; do
+    [[ $name =~ ^[a-z0-9][a-z0-9.-]*$ && -f $root/tools/$name/install.sh ]] || {
+        echo "Unknown tool: $name" >&2
+        exit 1
+    }
+    mkdir "$work/$name"
+    bash "$root/tools/$name/install.sh" "$work/$name"
+    printf 'original layer file\n' > "$work/$name/layer-example.txt"
+    tar --zstd -cf "$out/$name-linux-x64.tar.zst" -C "$work/$name" .
+done
