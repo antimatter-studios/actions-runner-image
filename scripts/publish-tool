@@ -2,142 +2,75 @@
 set -euo pipefail
 
 fail() { echo "Publish tool: $*" >&2; exit 1; }
-usage='Usage: scripts/publish-tool <name> [--dry-run] [--move-tag | --skip-existing]'
+usage='Usage: scripts/publish-tool <name> --dry-run | scripts/publish-tool <name> <archive>'
 name=${1:-}
 [[ $name != --help ]] || { echo "$usage"; exit 0; }
-[[ $name =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail "$usage"
-shift
-dry_run=false
-move_tag=false
-skip_existing=false
-for arg in "$@"; do
-    case $arg in
-        --dry-run) dry_run=true ;;
-        --move-tag) move_tag=true ;;
-        --skip-existing) skip_existing=true ;;
-        *) fail "$usage" ;;
-    esac
-done
-[[ $move_tag != true || $skip_existing != true ]] || fail "$usage"
-
-cd "$(dirname "$0")/.."
-[[ -f tools/$name/action.yml && -f tools/$name/install.sh ]] || fail "unknown tool '$name'"
+[[ $name =~ ^[a-z0-9][a-z0-9.-]*$ && $# == 2 ]] || fail "$usage"
+root=$(cd "$(dirname "$0")/.." && pwd)
+[[ -f $root/tools/$name/action.yml ]] || fail "unknown tool '$name'"
 repo=antimatter-studios/actions-runner-image
-remote=$(git remote get-url --push origin)
-case $remote in
-    "https://github.com/$repo"|"https://github.com/$repo.git"|"git@github.com:$repo.git") ;;
-    *) fail "origin must push to $repo" ;;
-esac
-ref="refs/tags/$name"
-refs=$(git ls-remote "$remote" refs/heads/main "$ref")
-old=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
-if [[ -n $old && $move_tag == false && $skip_existing == false ]]; then
-    fail "tag '$name' already exists. Pass --move-tag to replace it."
-fi
 
-if [[ $dry_run == true ]]; then
-    if [[ -n $old && $skip_existing == true ]]; then
-        echo "Check the release for existing tag $name and skip it if complete."
-        exit 0
-    fi
+if [[ $2 == --dry-run ]]; then
     printf '%s\n' \
-        "Build $name-linux-x64.tar.zst from tools/$name/install.sh." \
-        "Stage tools/$name/action.yml as action.yml with mount-layer.sh and layer.sha256." \
-        "Create the tool tag commit and push $ref to $repo (move existing tag: $move_tag)." \
-        "Publish $name-linux-x64-<sha256>.tar.zst and its .sha256 in the GitHub Release for $name."
+        "Build $name-linux-x64.tar.zst and its SHA-256 in the read-only job." \
+        "Verify the archive and stage action.yml, mount-layer.sh and layer.sha256." \
+        "Upload the archive and checksum to a draft release for $name." \
+        "Publish the draft and create the tag together. Skip an existing public release."
     exit 0
 fi
 
-source_commit=$(git rev-parse HEAD)
-main=$(awk '$2 == "refs/heads/main" { print $1 }' <<< "$refs")
-[[ $source_commit == "$main" && -z $(git status --porcelain) ]] ||
-    fail 'publish from a clean worktree at the current tip of origin/main'
+[[ ${GITHUB_REPOSITORY:-} == "$repo" && ${GITHUB_REF:-} == refs/heads/main ]] ||
+    fail 'publish from the main workflow in the upstream repository'
+archive=$2
+[[ -f $archive && -f $archive.sha256 ]] || fail "missing build archive or SHA-256 for '$name'"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+"$root/scripts/stage-tool" "$name" "$archive" "$work"
+digest=$(cat "$work/layer.sha256")
+[[ $digest == "$(cat "$archive.sha256")" ]] || fail "build archive SHA-256 mismatch for '$name'"
 
-# Find existing releases, including drafts left by a failed publish.
 release_id=
-is_draft=false
-if release=$(gh release view "$name" --repo "$repo" --json databaseId,isDraft,isImmutable 2>&1); then
-    release_id=$(jq -er '.databaseId' <<< "$release")
-    is_draft=$(jq -er '.isDraft | tostring' <<< "$release")
+if release=$(gh release view "$name" --repo "$repo" --json databaseId,isDraft 2>&1); then
+    if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
+        echo "Skip $name. Its release is already public."
+        exit 0
+    fi
+    release_id=$(jq -er 'select(.isDraft == true) | .databaseId' <<< "$release")
 elif [[ $release != 'release not found' ]]; then
     fail "could not read release '$name': $release"
 fi
 
-asset_digest() {
-    jq -r --arg file "$1" '.[][] | select(.name == $file) | .digest // .state' <<< "$assets"
+require_no_tag() {
+    local tag
+    tag=$(git ls-remote --refs "https://github.com/$repo.git" "refs/tags/$name")
+    [[ -z $tag ]] || fail "tag '$name' already exists. Use a new tool name."
 }
+require_no_tag
 
-if [[ -n $release_id ]]; then
-    assets=$(gh api "repos/$repo/releases/$release_id/assets" --paginate --slurp)
-fi
+# Write Git objects with no ref. Publishing the draft creates the only tag ref.
+tree=$(jq -n --rawfile action "$work/action.yml" --rawfile mount "$work/mount-layer.sh" \
+    --rawfile hash "$work/layer.sha256" '{tree: [
+        {path: "action.yml", content: $action},
+        {path: "mount-layer.sh", content: $mount},
+        {path: "layer.sha256", content: $hash}
+    ] | map(. + {mode: "100644", type: "blob"})}' |
+    gh api --method POST "repos/$repo/git/trees" --input - --jq '.sha')
+source=$(git -C "$root" rev-parse HEAD)
+commit=$(jq -n --arg tree "$tree" --arg message "Publish $name from $source" \
+    '{tree: $tree, message: $message, parents: []}' |
+    gh api --method POST "repos/$repo/git/commits" --input - --jq '.sha')
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "could not create the action commit for '$name'"
 
-if [[ -n $old && $skip_existing == true ]]; then
-    recovery="tag '$name' has an incomplete release. Run Publish a tool layer with Allow moving an existing tool tag."
-    [[ -n $release_id ]] || fail "$recovery"
-    digest=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-        "repos/$repo/contents/layer.sha256?ref=$old") || fail "$recovery"
-    [[ $digest =~ ^[0-9a-f]{64}$ ]] || fail "$recovery"
-    asset="$name-linux-x64-$digest.tar.zst"
-    checksum_digest=$(printf '%s  %s\n' "$digest" "$asset" | sha256sum)
-    [[ $(asset_digest "$asset") == "sha256:$digest" &&
-       $(asset_digest "$asset.sha256") == "sha256:${checksum_digest%% *}" ]] || fail "$recovery"
-    if [[ $is_draft == true ]]; then
-        gh release edit "$name" --repo "$repo" --draft=false --latest=false
-    else
-        echo "Skip $name. Its tag and release are complete."
-    fi
-    exit 0
-fi
-
-if [[ -n $release_id ]]; then
-    [[ $(jq -r '.isImmutable' <<< "$release") == false ]] || fail "release '$name' is immutable"
-fi
-
-work=$(mktemp -d)
-tag_tree="$work/tag"
-tag_branch="publish-tool-${work##*/}"
-cleanup() {
-    if [[ -d $tag_tree ]]; then
-        git worktree remove --force "$tag_tree"
-        if git show-ref --verify --quiet "refs/heads/$tag_branch"; then
-            git branch -D -- "$tag_branch" >/dev/null
-        fi
-    fi
-    rm -rf -- "$work"
-}
-trap cleanup EXIT
-
-bash scripts/build-layers.sh "$work" "$name"
-archive="$work/$name-linux-x64.tar.zst"
-git worktree add --quiet --orphan -b "$tag_branch" "$tag_tree"
-scripts/stage-tool "$name" "$archive" "$tag_tree"
-digest=$(cat "$tag_tree/layer.sha256")
 asset="$name-linux-x64-$digest.tar.zst"
-mv "$archive" "$work/$asset"
+ln -- "$archive" "$work/$asset" 2>/dev/null || cp -- "$archive" "$work/$asset"
 printf '%s  %s\n' "$digest" "$asset" > "$work/$asset.sha256"
-git -C "$tag_tree" add -- action.yml mount-layer.sh layer.sha256
-git -C "$tag_tree" commit -m "Publish tool action for $name" -m "Source: $source_commit"
-commit=$(git -C "$tag_tree" rev-parse HEAD)
-
 if [[ -n $release_id ]]; then
-    # Keep assets for older action commits. Upload the new files before moving the tag.
-    for file in "$asset" "$asset.sha256"; do
-        remote_digest=$(asset_digest "$file")
-        if [[ -z $remote_digest ]]; then
-            gh release upload "$name" "$work/$file" --repo "$repo"
-        else
-            local_digest=$(sha256sum < "$work/$file")
-            [[ $remote_digest == "sha256:${local_digest%% *}" ]] ||
-                fail "release asset '$file' has a different SHA-256 or is incomplete"
-        fi
-    done
+    endpoint="repos/$repo/releases/$release_id"
+    [[ $(gh api "$endpoint" --jq '.draft') == true ]] || fail "release '$name' is already public"
+    gh api --method DELETE "$endpoint"
 fi
 
-# An empty lease requires the tag to be absent. A move requires exactly the tag we read.
-git push --no-follow-tags --force-with-lease="$ref:$old" origin "$commit:$ref"
-if [[ -z $release_id ]]; then
-    gh release create "$name" "$work/$asset" "$work/$asset.sha256" --repo "$repo" \
-        --verify-tag --title "$name" --notes "Linux x64 tool layer for $name." --latest=false
-elif [[ $is_draft == true ]]; then
-    gh release edit "$name" --repo "$repo" --draft=false --latest=false
-fi
+gh release create "$name" "$work/$asset" "$work/$asset.sha256" --draft --target "$commit" \
+    --repo "$repo" --title "$name" --notes "Linux x64 tool layer for $name." --latest=false
+require_no_tag
+gh release edit "$name" --draft=false --target "$commit" --latest=false --repo "$repo"

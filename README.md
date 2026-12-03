@@ -13,26 +13,29 @@
   run: something.sh
 ```
 
-Each step downloads a public release file, checks it against the SHA-256 in the tag,
-and adds the tool to PATH. Use a fresh Linux x64 runner for each job. Writes go into
-a temporary layer. Runners may set `TOOL_LAYER_LOCAL_DIR` to a read-only folder
-with release archives named `<name>-linux-x64-<sha256>.tar.zst`. When this is set,
-a missing or wrong file fails the step.
+Each step adds the tool to PATH on Linux x64. Rust includes Clippy and rustfmt.
+An action can run twice in the same job. Writes go into a temporary layer.
+
+The runner first looks for `/opt/tool-layers/<sha256>/`. A server can put a verified,
+unpacked copy there and mount the store read-only. When the copy is absent, the
+step downloads the public archive and checks the SHA-256 from the tool tag.
+Runners can set `TOOL_LAYER_LOCAL_DIR` to require a local copy. That folder can
+hold an unpacked `<sha256>/` directory or a `<name>-linux-x64-<sha256>.tar.zst`
+archive. A missing or invalid copy in an explicit folder fails the step.
 
 ## Add a tool version
 
 1. Copy the closest folder under `tools/`. Update `install.sh` to install the version
    into its first argument. Pass the new folder name to `mount-layer.sh` in `action.yml`.
 2. Add the version to the PR test when it replaces a version in the example.
-3. When the folder reaches `main`, GitHub publishes it. Later runs skip complete
-   releases. The owner can also run **Publish a tool layer** from `main` with the
-   folder name. Leave **Print the plan only** on for a preview, or run
-   `scripts/publish-tool rust-1.95 --dry-run` locally.
+3. When the folder reaches `main`, GitHub builds the layer in a read-only job.
+   The publish job checks that archive, uploads it and its checksum to a draft,
+   then publishes the release with its tag. A rerun can replace a draft. Use a
+   new folder name such as `rust-1.95-2` to fix a published version.
 
-Publishing puts the action and its SHA-256 in the tool tag. The release on that tag
-holds the archive and a checksum file. Publishing again requires **Allow moving an
-existing tool tag** (`--move-tag`). Use it if GitHub reports an incomplete release
-that it could not finish. Pull requests test the same actions with build artifacts.
+The owner can also run **Publish a tool layer** from `main`. Leave **Print the plan
+only** on for a preview, or run `scripts/publish-tool rust-1.95 --dry-run` locally.
+Pull requests test the same actions with build artifacts.
 
 ## Runner image
 

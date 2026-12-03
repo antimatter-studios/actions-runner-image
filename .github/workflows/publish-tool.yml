@@ -13,10 +13,6 @@ on:
         description: Print the plan only
         default: true
         type: boolean
-      move_tag:
-        description: Allow moving an existing tool tag
-        default: false
-        type: boolean
 
 permissions: {}
 
@@ -25,36 +21,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     if: github.repository == 'antimatter-studios/actions-runner-image' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      source: ${{ steps.build.outputs.source }}
+      built: ${{ steps.build.outputs.built }}
     steps:
       - uses: actions/checkout@v6
-      - name: Publish tool layers
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build unpublished layers
+        id: build
         env:
-          GH_TOKEN: ${{ github.token }}
           TOOL: ${{ inputs.tool }}
           DRY_RUN: ${{ inputs.dry_run }}
-          MOVE_TAG: ${{ inputs.move_tag }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          if [[ $GITHUB_EVENT_NAME == push ]]; then
-            status=0
+          printf 'source=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && $DRY_RUN == true ]]; then
+            scripts/publish-tool "$TOOL" --dry-run
+            exit 0
+          fi
+
+          names=()
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            [[ $TOOL =~ ^[a-z0-9][a-z0-9.-]*$ && -f tools/$TOOL/action.yml ]] || {
+              echo "Unknown tool: $TOOL" >&2
+              exit 1
+            }
+            names=("$TOOL")
+          else
             for action in tools/*/action.yml; do
               [[ -f $action ]] || continue
               folder=${action%/action.yml}
-              scripts/publish-tool "${folder##*/}" --skip-existing || status=1
+              names+=("${folder##*/}")
             done
-            exit "$status"
           fi
 
-          args=("$TOOL")
-          if [[ $DRY_RUN == true ]]; then args+=(--dry-run); fi
-          if [[ $MOVE_TAG == true ]]; then args+=(--move-tag); fi
-          scripts/publish-tool "${args[@]}"
+          out="$RUNNER_TEMP/tool-layers"
+          for name in "${names[@]}"; do
+            status=$(curl --disable --silent --show-error --connect-timeout 10 --max-time 30 --retry 2 \
+              --output /dev/null --write-out '%{http_code}' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$name")
+            case $status in
+              200) echo "Skip $name. Its release is already public."; continue ;;
+              404) ;;
+              *) echo "Could not check the release for $name (HTTP $status)." >&2; exit 1 ;;
+            esac
+            bash scripts/build-layers.sh "$out" "$name"
+            archive="$out/$name-linux-x64.tar.zst"
+            digest=$(sha256sum < "$archive")
+            printf '%s\n' "${digest%% *}" > "$archive.sha256"
+            echo 'built=true' >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@v7
+        if: steps.build.outputs.built == 'true'
+        with:
+          name: tool-layers
+          path: ${{ runner.temp }}/tool-layers
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.repository == 'antimatter-studios/actions-runner-image' && github.ref == 'refs/heads/main' && needs.build.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tool-layers
+          path: ${{ runner.temp }}/tool-layers
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          for archive in "$RUNNER_TEMP"/tool-layers/*-linux-x64.tar.zst; do
+            name=${archive##*/}
+            scripts/publish-tool "${name%-linux-x64.tar.zst}" "$archive" || status=1
+          done
+          exit "$status"

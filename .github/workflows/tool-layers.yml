@@ -54,7 +54,21 @@ jobs:
           path: .tool-layers
       - name: rust 1.95
         uses: ./.tool-layers/rust-1.95
+      - name: unpack Node into the local layer folder
+        run: |
+          tool="$TOOL_LAYER_TEST_DIR/node-22"
+          layer="$RUNNER_TEMP/local-tool-layers/$(cat "$tool/layer.sha256")"
+          mkdir -p "$layer"
+          tar --zstd -xf "$tool/node-22-linux-x64.tar.zst" -C "$layer"
       - name: node 22
         uses: ./.tool-layers/node-22
+        env:
+          TOOL_LAYER_LOCAL_DIR: ${{ runner.temp }}/local-tool-layers
+      - name: rust 1.95 again
+        uses: ./.tool-layers/rust-1.95
+      - name: node 22 again
+        uses: ./.tool-layers/node-22
       - name: test suite
+        env:
+          TOOL_LAYER_LOCAL_DIR: ${{ runner.temp }}/local-tool-layers
         run: bash .github/tests/test-suite.sh
