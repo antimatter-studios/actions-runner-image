@@ -49,14 +49,17 @@ ENV DEBIAN_FRONTEND=noninteractive
 # gh comes from GitHub's own apt repository (cli/cli docs/install_linux.md); release jobs call it.
 # The keyring checksum is the one those docs publish, so a changed key fails this build. The
 # source and key are removed after the install, for the same reason as Microsoft's.
-RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes /usr/bin/man \
+# The base image already installs Git from git-core/ppa. Drop the source before apt-get update
+# and keep that Git package. On 2026-12-03 the PPA had no Release file and broke jobs.
+RUN rm -f /etc/apt/sources.list.d/git-core-ubuntu-ppa-noble.* \
+ && rm -f /etc/dpkg/dpkg.cfg.d/excludes /usr/bin/man \
  && { dpkg-divert --quiet --remove --rename /usr/bin/man || true; } \
  && echo "man-db man-db/auto-update boolean false" | debconf-set-selections \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential pkg-config libssl-dev libatomic1 cmake clang lld gdb \
       python3 python3-venv python3-yaml \
-      ca-certificates gnupg wget curl jq git git-lfs \
+      ca-certificates gnupg wget curl jq git-lfs \
       unzip zip rsync file less gzip xz-utils zstd cpio \
       man-db ntfs-3g shellcheck \
       udev kmod fdisk acl \
@@ -90,7 +93,7 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes /usr/bin/man \
 ENV PATH=/home/runner/.local/bin:$PATH
 USER runner
 
-# Fail the build, not a CI job, if a tool is missing.
+# Fail the build, not a CI job, if a tool is missing or a third-party apt source is active.
 RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
     for t in cc c++ make cmake clang ld.lld gdb pkg-config python3 pwsh ntfsfix ntfsls ntfscat shellcheck gh \
              udevadm modprobe lsmod sfdisk fdisk setfacl getfacl \
@@ -115,9 +118,11 @@ RUN set -e; export PATH="$PATH:/usr/sbin:/sbin"; \
     qemu-img --version; \
     yq --version | grep -q 'v4\.54\.3'; \
     echo 'a: 1' | yq -r '.a' | grep -qx 1; \
-    if grep -rsE 'packages\.microsoft\.com|cli\.github\.com' /etc/apt/sources.list /etc/apt/sources.list.d; then \
-      echo "a build-only repository is still an apt source" >&2; exit 1; \
-    fi; \
+    apt_uris=$(apt-get --print-uris update); \
+    printf '%s\n' "$apt_uris" | awk ' \
+      NF && $1 !~ /^\047https?:\/\/(archive|security)\.ubuntu\.com\/ubuntu\// { \
+        print "unexpected apt source " $1 > "/dev/stderr"; exit 1 \
+      }'; \
     test -x /home/runner/run.sh
 
 # The base image's CMD is /bin/bash; the pod spec sets no command, so the runner starts from here.
