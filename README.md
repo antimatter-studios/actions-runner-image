@@ -28,22 +28,22 @@ included, in `src/githubActionsRunners.ts`.
 
 ## Rust and Node layer example
 
-The pull request workflow builds Linux x64 archives for Rust 1.95.0 and
-Node 22. It records their hashes in `layers.tsv` and passes all three files
-to the example jobs in a one-day workflow artifact.
-
 ```yaml
-- uses: ./tool
-  with:
-    tools: rust-1.95.0 node-22
+- name: check out
+  uses: actions/checkout@v6
+- name: rust 1.95
+  uses: antimatter-studios/actions-runner-image/tools/rust-1.95@ci/two-tool-layers
+- name: node 22
+  uses: antimatter-studios/actions-runner-image/tools/node-22@ci/two-tool-layers
+- name: test suite
+  run: bash .github/tests/test-suite.sh
 ```
 
-GitHub passes the whitespace-separated names to the JavaScript action. The action
-looks up each name in `layers.tsv`, checks the archive's SHA-256, and mounts the
-unpacked files with OverlayFS under `/opt/tools/<name>`. Each mount gets a
-temporary writable folder. GitHub adds the mounted `bin` directories to PATH for
-the next step. The action unmounts its layers after the job steps finish, even if
-only some of the requested tools mounted.
+Each tool step downloads its layer from the build job in the same run, checks
+its SHA-256, and adds the tool to PATH. The layer has a temporary writable
+folder, so writes leave the original files intact. Use a fresh Linux x64
+runner for each job.
 
-The artifact and its list are for this example. Each job downloads and extracts
-its own copy.
+The example uses Ubuntu 24.04 and homelab runners. Fork PRs use Ubuntu 24.04
+only. The action references point to this PR branch while the example is under
+review. A published action can use a version tag such as `@v1`.

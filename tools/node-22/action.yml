@@ -1,0 +1,11 @@
+name: Node 22
+description: Add Node 22 to PATH on Linux x64
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        name: node-22-linux-x64
+        path: ${{ runner.temp }}/tool-layers/node-22
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../mount-layer.sh" node-22
