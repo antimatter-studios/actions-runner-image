@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tool:
-        description: Tool folder name (for example, rust-1.95)
+        description: Tool to print in a dry run (a publish run handles every missing tool)
         required: true
         type: string
       dry_run:
@@ -17,7 +17,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: publish-tool
+  # Dry runs never replace a waiting publish run.
+  group: publish-tool${{ inputs.dry_run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -47,20 +48,13 @@ jobs:
             exit 0
           fi
 
+          # Every publish run handles every missing tool, so it can replace a waiting one.
           names=()
-          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            [[ $TOOL =~ ^[a-z0-9][a-z0-9.-]*$ && -f tools/$TOOL/action.yml ]] || {
-              echo "Unknown tool: $TOOL" >&2
-              exit 1
-            }
-            names=("$TOOL")
-          else
-            for action in tools/*/action.yml; do
-              [[ -f $action ]] || continue
-              folder=${action%/action.yml}
-              names+=("${folder##*/}")
-            done
-          fi
+          for action in tools/*/action.yml; do
+            [[ -f $action ]] || continue
+            folder=${action%/action.yml}
+            names+=("${folder##*/}")
+          done
 
           out="$RUNNER_TEMP/tool-layers"
           for name in "${names[@]}"; do
@@ -86,7 +80,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
-          retention-days: 1
+          retention-days: 30 # failed jobs can be re-run for 30 days
 
   publish:
     needs: build
