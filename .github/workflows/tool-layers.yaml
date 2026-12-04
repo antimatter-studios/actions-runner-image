@@ -23,11 +23,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # rust-toolchain.toml in every repo, with what the workflows add.
+          # rust-toolchain.toml in every repo, with what the workflows add (both orgs' workflows scanned
+          # 2026-12-04: rustup target add, targets:, target: in Linux jobs). Anything else still works: the
+          # runner's rustup wrapper gives that job a writable copy of the toolchain (pipeline-runners).
           - version: 1.95.0
             base: docker.io/library/rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0
             components: rustfmt clippy llvm-tools-preview rust-src
-            targets: i686-unknown-linux-gnu wasm32-unknown-unknown aarch64-unknown-linux-gnu
+            targets: >-
+              i686-unknown-linux-gnu wasm32-unknown-unknown aarch64-unknown-linux-gnu
+              armv7-unknown-linux-musleabihf x86_64-pc-windows-gnullvm x86_64-pc-windows-msvc
+              aarch64-apple-darwin x86_64-apple-darwin
           # The MSRV jobs (rust-version = "1.89" in rust-fs-core and rust-fs-ext4).
           - version: 1.89.0
             base: docker.io/library/rust:1.89.0-slim-trixie@sha256:8cffb8fe4e8a95cf0d6a2060375e5a28aff4c752155aa9f1f9193530769bdf66
