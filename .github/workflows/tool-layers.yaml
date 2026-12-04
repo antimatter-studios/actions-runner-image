@@ -1,0 +1,63 @@
+name: Build the tool layers
+
+# Images runner pods mount read-only at /opt/tool-layers/<name> (tool-layers/README.md). eStargz, so
+# a node with the stargz snapshotter fetches only the files a job opens.
+on:
+  push:
+    branches: [main]
+    paths: [tool-layers/**, .github/workflows/tool-layers.yaml]
+  pull_request:
+    paths: [tool-layers/**, .github/workflows/tool-layers.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # rust-toolchain.toml in every repo, with what the workflows add.
+          - version: 1.95.0
+            base: docker.io/library/rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0
+            components: rustfmt clippy llvm-tools-preview rust-src
+            targets: i686-unknown-linux-gnu wasm32-unknown-unknown aarch64-unknown-linux-gnu
+          # The MSRV jobs (rust-version = "1.89" in rust-fs-core and rust-fs-ext4).
+          - version: 1.89.0
+            base: docker.io/library/rust:1.89.0-slim-trixie@sha256:8cffb8fe4e8a95cf0d6a2060375e5a28aff4c752155aa9f1f9193530769bdf66
+            components: rustfmt clippy
+            targets: ""
+    env:
+      IMAGE: ghcr.io/antimatter-studios/tool-layer-rust
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to ghcr
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: tool-layers/rust
+          platforms: linux/amd64
+          build-args: |
+            BASE=${{ matrix.base }}
+            COMPONENTS=${{ matrix.components }}
+            TARGETS=${{ matrix.targets }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Rust ${{ matrix.version }} tool layer for runner pods
+          outputs: type=image,name=${{ env.IMAGE }}:${{ matrix.version }}-${{ github.sha }},oci-mediatypes=true,compression=estargz,force-compression=true,push=${{ github.event_name != 'pull_request' }}
+      - name: Image reference for the runner pools
+        if: github.event_name != 'pull_request'
+        run: echo "rust-${{ matrix.version }}: ${IMAGE}:${{ matrix.version }}-${GITHUB_SHA}@${{ steps.build.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
