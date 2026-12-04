@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+name=$1
+archive=$2
+out=$3
+root=$(cd "$(dirname "$0")/.." && pwd)
+[[ $name =~ ^[a-z0-9][a-z0-9.-]*$ && -f $root/tools/$name/action.yml ]] || {
+    echo "Unknown tool: $name" >&2
+    exit 1
+}
+
+# Use the same files at the root of the tool tag and in the PR's test action.
+digest=$(sha256sum < "$archive")
+mkdir -p "$out"
+cp "$root/tools/$name/action.yml" "$root/tools/mount-layer.sh" "$out/"
+printf '%s\n' "${digest%% *}" > "$out/layer.sha256"

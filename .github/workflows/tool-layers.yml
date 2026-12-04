@@ -1,0 +1,74 @@
+name: Try Rust and Node tool layers
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build layers and stage actions
+        run: |
+          out="$RUNNER_TEMP/tool-layers"
+          bash scripts/build-layers.sh "$out" rust-1.95 node-22
+          for name in rust-1.95 node-22; do
+            archive="$out/$name-linux-x64.tar.zst"
+            scripts/stage-tool "$name" "$archive" "$out/$name"
+            mv "$archive" "$out/$name/"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tool-layers
+          path: ${{ runner.temp }}/tool-layers
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  example:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fork PRs get only GitHub's runner.
+        runner: ${{ fromJSON(github.event.pull_request.head.repo.full_name == github.repository && '["ubuntu-24.04", "homelab-linux-x64"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      TOOL_LAYER_LOCAL_DIR: ''
+      TOOL_LAYER_TEST_DIR: ${{ github.workspace }}/.tool-layers
+    steps:
+      - name: check out
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: get the test layers
+        uses: actions/download-artifact@v8
+        with:
+          name: tool-layers
+          path: .tool-layers
+      - name: rust 1.95
+        uses: ./.tool-layers/rust-1.95
+      - name: unpack Node into the local layer folder
+        run: |
+          tool="$TOOL_LAYER_TEST_DIR/node-22"
+          layer="$RUNNER_TEMP/local-tool-layers/$(cat "$tool/layer.sha256")"
+          mkdir -p "$layer"
+          tar --zstd -xf "$tool/node-22-linux-x64.tar.zst" -C "$layer"
+      - name: node 22
+        uses: ./.tool-layers/node-22
+        env:
+          TOOL_LAYER_LOCAL_DIR: ${{ runner.temp }}/local-tool-layers
+      - name: rust 1.95 again
+        uses: ./.tool-layers/rust-1.95
+      - name: node 22 again
+        uses: ./.tool-layers/node-22
+      - name: test suite
+        env:
+          TOOL_LAYER_LOCAL_DIR: ${{ runner.temp }}/local-tool-layers
+        run: bash .github/tests/test-suite.sh

@@ -1,0 +1,7 @@
+name: Rust 1.95
+description: Add Rust 1.95 to PATH on Linux x64
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/mount-layer.sh" rust-1.95
