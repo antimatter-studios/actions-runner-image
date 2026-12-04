@@ -60,4 +60,5 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }}:${{ matrix.version }}-${{ github.sha }},oci-mediatypes=true,compression=estargz,force-compression=true,push=${{ github.event_name != 'pull_request' }}
       - name: Image reference for the runner pools
         if: github.event_name != 'pull_request'
-        run: echo "rust-${{ matrix.version }}: ${IMAGE}:${{ matrix.version }}-${GITHUB_SHA}@${{ steps.build.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "rust-${{ matrix.version }}: ${IMAGE}:${{ matrix.version }}-${GITHUB_SHA}@${{ steps.build.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
